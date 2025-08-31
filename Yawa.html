@@ -1,0 +1,355 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Badge Pin Customizer</title>
+  <style>
+    :root{--accent:#5c6ac4;--bg:#f7f8fc;font-family:Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial}
+    *{box-sizing:border-box}
+    body{margin:0;background:var(--bg);color:#111;display:flex;min-height:100vh}
+    .app{margin:auto;width:1100px;display:grid;grid-template-columns:360px 1fr;gap:28px;padding:28px}
+    .panel{background:white;border-radius:12px;padding:18px;box-shadow:0 6px 20px rgba(14,22,45,0.06)}
+    h2{margin:6px 0 12px;font-size:16px}
+    label{display:block;margin:10px 0 6px;font-size:13px;color:#444}
+    input[type=color], input[type=range], select, input[type=number], input[type=text] {width:100%;padding:8px;border-radius:8px;border:1px solid #e6e9f2}
+    .row{display:flex;gap:8px}
+    .small{flex:1}
+    .preview-wrap{display:flex;flex-direction:column;align-items:center;gap:12px}
+    .canvas-holder{background:linear-gradient(180deg,#fff,#fbfcff);border-radius:14px;padding:20px}
+    canvas{background:transparent;border-radius:999px}
+    .controls .upload{padding:10px;background:#f1f3ff;border-radius:8px;border:1px dashed #d7ddff;text-align:center;cursor:pointer}
+    button{background:var(--accent);color:white;padding:10px 12px;border-radius:10px;border:0;cursor:pointer}
+    .muted{color:#666;font-size:13px}
+    .inline{display:inline-flex;gap:8px;align-items:center}
+    .codebox{width:100%;padding:8px;border-radius:8px;border:1px solid #e6e9f2;font-family:monospace;font-size:13px}
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="panel controls">
+      <h2>Customize your badge pin</h2>
+
+      <label>Shape</label>
+      <select id="shape">
+        <option value="circle">Circle</option>
+        <option value="square">Square</option>
+        <option value="rounded">Rounded square</option>
+      </select>
+
+      <label>Size (mm)</label>
+      <div class="row">
+        <input id="size" type="range" min="20" max="80" value="44" />
+        <input id="sizeNum" type="number" class="small" min="20" max="80" value="44" />
+      </div>
+
+      <label>Background color</label>
+      <input id="bgColor" type="color" value="#ffffff" />
+
+      <label>Upload artwork (PNG/JPG)</label>
+      <div class="upload" id="uploadBtn">Click or drop image
+        <input id="file" type="file" accept="image/*" style="display:none" />
+      </div>
+      <div class="muted">Uploaded image will be fitted within the pin area. Use transparent PNG for best results.</div>
+
+      <label>Main text</label>
+      <input id="text" type="text" placeholder="Your text here" value="My Badge" />
+
+      <label>Font</label>
+      <select id="font">
+        <option>Arial</option>
+        <option>Verdana</option>
+        <option>Times New Roman</option>
+        <option>Georgia</option>
+        <option>Courier New</option>
+      </select>
+
+      <label>Text color</label>
+      <input id="textColor" type="color" value="#111111" />
+
+      <label>Text size (px)</label>
+      <input id="textSize" type="range" min="8" max="56" value="18" />
+
+      <label>Text vertical position</label>
+      <input id="textY" type="range" min="0" max="100" value="75" />
+
+      <div style="margin-top:12px;display:flex;gap:8px">
+        <button id="download">Download PNG</button>
+        <button id="genCode" style="background:#2d9cdb">Generate design code</button>
+      </div>
+
+      <label style="margin-top:12px">Design code</label>
+      <textarea id="code" class="codebox" rows="3" placeholder="Click generate to create a sharable code"></textarea>
+      <div style="display:flex;gap:8px;margin-top:8px">
+        <button id="applyCode" style="background:#47b881">Apply code</button>
+        <button id="clear" style="background:#e57373">Clear</button>
+      </div>
+
+      <div style="margin-top:16px">
+        <div class="muted">How it works</div>
+        <ul style="padding-left:18px;margin:6px 0 0">
+          <li>Choose shape, size, color and text.</li>
+          <li>Upload an image. It will be centered and scaled to fit.</li>
+          <li>Click download to get a print-ready PNG at 300 DPI.</li>
+          <li>Generate design code to save or share the configuration.</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="panel preview-wrap">
+      <h2>Preview</h2>
+      <div class="canvas-holder">
+        <canvas id="preview" width="600" height="600"></canvas>
+      </div>
+      <div class="muted">Preview is scaled. Final PNG uses the chosen size at 300 DPI</div>
+    </div>
+  </div>
+
+  <script>
+    // Basic pin customizer single-file app
+    const preview = document.getElementById('preview');
+    const ctx = preview.getContext('2d');
+
+    const el = {
+      shape: document.getElementById('shape'),
+      size: document.getElementById('size'),
+      sizeNum: document.getElementById('sizeNum'),
+      bgColor: document.getElementById('bgColor'),
+      file: document.getElementById('file'),
+      uploadBtn: document.getElementById('uploadBtn'),
+      text: document.getElementById('text'),
+      font: document.getElementById('font'),
+      textColor: document.getElementById('textColor'),
+      textSize: document.getElementById('textSize'),
+      textY: document.getElementById('textY'),
+      download: document.getElementById('download'),
+      genCode: document.getElementById('genCode'),
+      code: document.getElementById('code'),
+      applyCode: document.getElementById('applyCode'),
+      clear: document.getElementById('clear'),
+    };
+
+    let uploadedImg = null;
+
+    // keep range & number in sync
+    el.size.addEventListener('input', ()=>{el.sizeNum.value = el.size.value; drawPreview()});
+    el.sizeNum.addEventListener('change', ()=>{let v = parseInt(el.sizeNum.value)||44; v=Math.max(20,Math.min(80,v)); el.size.value=v; el.sizeNum.value=v; drawPreview()});
+
+    ['shape','bgColor','text','font','textColor','textSize','textY'].forEach(id=>{
+      el[id].addEventListener('input', drawPreview);
+    });
+
+    // upload handling
+    el.uploadBtn.addEventListener('click', ()=>el.file.click());
+    el.uploadBtn.addEventListener('dragover', (e)=>{e.preventDefault(); el.uploadBtn.style.opacity=0.8});
+    el.uploadBtn.addEventListener('dragleave', ()=>{el.uploadBtn.style.opacity=1});
+    el.uploadBtn.addEventListener('drop', (e)=>{e.preventDefault(); el.file.files = e.dataTransfer.files; handleFile(); el.uploadBtn.style.opacity=1});
+    el.file.addEventListener('change', handleFile);
+
+    function handleFile(){
+      const f = el.file.files[0];
+      if(!f) return; if(!f.type.startsWith('image/')) return alert('Please upload an image file');
+      const reader = new FileReader();
+      reader.onload = (ev)=>{
+        const img = new Image();
+        img.onload = ()=>{uploadedImg = img; drawPreview()};
+        img.src = ev.target.result;
+      };
+      reader.readAsDataURL(f);
+    }
+
+    function clearAll(){
+      uploadedImg = null; el.file.value=''; el.text.value='My Badge'; el.bgColor.value='#ffffff'; el.textColor.value='#111111'; el.size.value=44; el.sizeNum.value=44; el.textSize.value=18; el.textY.value=75; el.shape.value='circle'; el.font.value='Arial'; drawPreview();
+    }
+
+    function drawPreview(){
+      const dpr = window.devicePixelRatio || 1;
+      const canvas = preview; const w = canvas.width; const h = canvas.height;
+      ctx.clearRect(0,0,w,h);
+
+      // compute pin area: center square that fits
+      const pinSizePx = (parseInt(el.size.value)/80) * (Math.min(w,h)*0.85);
+      const cx = w/2, cy = h/2;
+      const r = pinSizePx/2;
+
+      // draw background circle/square
+      ctx.save();
+      ctx.beginPath();
+      if(el.shape.value === 'circle') ctx.arc(cx,cy,r,0,Math.PI*2);
+      else if(el.shape.value === 'square') ctx.rect(cx-r,cy-r,pinSizePx,pinSizePx);
+      else { // rounded
+        const rad = Math.min(20, r*0.25);
+        roundRectPath(ctx, cx-r, cy-r, pinSizePx, pinSizePx, rad);
+      }
+      ctx.closePath();
+      ctx.fillStyle = el.bgColor.value;
+      ctx.fill();
+      ctx.clip();
+
+      // draw uploaded image centered and scaled to cover
+      if(uploadedImg){
+        const img = uploadedImg;
+        const areaW = pinSizePx; const areaH = pinSizePx;
+        const imgRatio = img.width / img.height;
+        const areaRatio = areaW / areaH;
+        let drawW, drawH;
+        if(imgRatio > areaRatio){ drawH = areaH; drawW = imgRatio * drawH; }
+        else { drawW = areaW; drawH = drawW / imgRatio; }
+        const dx = cx - drawW/2; const dy = cy - drawH/2;
+        ctx.drawImage(img, dx, dy, drawW, drawH);
+      }
+
+      ctx.restore();
+
+      // stroke border
+      ctx.beginPath();
+      if(el.shape.value === 'circle') ctx.arc(cx,cy,r,0,Math.PI*2);
+      else if(el.shape.value === 'square') ctx.rect(cx-r,cy-r,pinSizePx,pinSizePx);
+      else roundRectPath(ctx, cx-r, cy-r, pinSizePx, pinSizePx, Math.min(20, r*0.25));
+      ctx.lineWidth = Math.max(2, pinSizePx*0.02);
+      ctx.strokeStyle = 'rgba(0,0,0,0.06)';
+      ctx.stroke();
+
+      // draw text
+      const text = el.text.value || '';
+      if(text){
+        const size = parseInt(el.textSize.value);
+        ctx.font = `${size}px ${el.font.value}`;
+        ctx.fillStyle = el.textColor.value;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        const ty = cy + (parseInt(el.textY.value)-50)/50 * r*0.4; // map 0-100 to -0.4r..+0.4r but biased
+        wrapText(ctx, text, cx, ty, pinSizePx*0.9, size+4);
+      }
+    }
+
+    function roundRectPath(ctx,x,y,w,h,r){
+      ctx.moveTo(x+r,y);
+      ctx.arcTo(x+w,y,x+w,y+h,r);
+      ctx.arcTo(x+w,y+h,x,y+h,r);
+      ctx.arcTo(x,y+h,x,y,r);
+      ctx.arcTo(x,y,x+w,y,r);
+    }
+
+    function wrapText(context, text, x, y, maxWidth, lineHeight) {
+      const words = text.split(' ');
+      let line = '';
+      let lines = [];
+      for(let n = 0; n < words.length; n++){
+        const testLine = line + words[n] + ' ';
+        const metrics = context.measureText(testLine);
+        if(metrics.width > maxWidth && n > 0){ lines.push(line.trim()); line = words[n] + ' '; }
+        else { line = testLine; }
+      }
+      lines.push(line.trim());
+      const totalH = lines.length * lineHeight;
+      let startY = y - totalH/2 + lineHeight/2;
+      for(let i=0;i<lines.length;i++){
+        context.fillText(lines[i], x, startY + i*lineHeight);
+      }
+    }
+
+    // download: create a high-res canvas at 300 DPI
+    el.download.addEventListener('click', ()=>{
+      const sizeMM = parseInt(el.size.value);
+      const dpi = 300; // print quality
+      const inches = sizeMM / 25.4;
+      const px = Math.round(dpi * inches);
+      const outCanvas = document.createElement('canvas');
+      outCanvas.width = outCanvas.height = px;
+      const outCtx = outCanvas.getContext('2d');
+
+      // draw same steps but sized
+      const w = outCanvas.width, h = outCanvas.height;
+      outCtx.clearRect(0,0,w,h);
+      const pinSizePx = w * 0.95;
+      const cx = w/2, cy = h/2; const r = pinSizePx/2;
+
+      outCtx.save();
+      outCtx.beginPath();
+      if(el.shape.value === 'circle') outCtx.arc(cx,cy,r,0,Math.PI*2);
+      else if(el.shape.value === 'square') outCtx.rect(cx-r,cy-r,pinSizePx,pinSizePx);
+      else roundRectPath(outCtx, cx-r, cy-r, pinSizePx, pinSizePx, Math.min(40, r*0.25));
+      outCtx.closePath();
+      outCtx.fillStyle = el.bgColor.value;
+      outCtx.fill();
+      outCtx.clip();
+
+      if(uploadedImg){
+        const img = uploadedImg;
+        const areaW = pinSizePx; const areaH = pinSizePx;
+        const imgRatio = img.width / img.height;
+        const areaRatio = areaW / areaH;
+        let drawW, drawH;
+        if(imgRatio > areaRatio){ drawH = areaH; drawW = imgRatio * drawH; }
+        else { drawW = areaW; drawH = drawW / imgRatio; }
+        const dx = cx - drawW/2; const dy = cy - drawH/2;
+        outCtx.drawImage(img, dx, dy, drawW, drawH);
+      }
+      outCtx.restore();
+
+      // text
+      outCtx.fillStyle = el.textColor.value;
+      const textSize = Math.round(parseInt(el.textSize.value) * (px / 600));
+      outCtx.font = `${textSize}px ${el.font.value}`;
+      outCtx.textAlign = 'center'; outCtx.textBaseline = 'middle';
+      const ty = cy + (parseInt(el.textY.value)-50)/50 * r*0.4;
+      wrapText(outCtx, el.text.value, cx, ty, pinSizePx*0.9, textSize+6);
+
+      const data = outCanvas.toDataURL('image/png');
+      const a = document.createElement('a'); a.href = data; a.download = `badge_${sizeMM}mm.png`; a.click();
+    });
+
+    // design code generation and apply
+    el.genCode.addEventListener('click', ()=>{
+      const payload = {
+        shape: el.shape.value,
+        size: el.size.value,
+        bgColor: el.bgColor.value,
+        text: el.text.value,
+        font: el.font.value,
+        textColor: el.textColor.value,
+        textSize: el.textSize.value,
+        textY: el.textY.value,
+        imgData: uploadedImg ? getImageDataUrl(uploadedImg) : null,
+        createdAt: new Date().toISOString()
+      };
+      const json = JSON.stringify(payload);
+      const code = btoa(unescape(encodeURIComponent(json)));
+      el.code.value = code;
+    });
+
+    el.applyCode.addEventListener('click', ()=>{
+      const code = el.code.value.trim(); if(!code) return alert('Paste a design code to apply');
+      try{
+        const json = decodeURIComponent(escape(atob(code)));
+        const payload = JSON.parse(json);
+        el.shape.value = payload.shape || 'circle';
+        el.size.value = payload.size || 44; el.sizeNum.value = el.size.value;
+        el.bgColor.value = payload.bgColor || '#ffffff';
+        el.text.value = payload.text || '';
+        el.font.value = payload.font || 'Arial';
+        el.textColor.value = payload.textColor || '#111111';
+        el.textSize.value = payload.textSize || 18;
+        el.textY.value = payload.textY || 75;
+        if(payload.imgData){
+          const img = new Image(); img.onload = ()=>{ uploadedImg = img; drawPreview() }; img.src = payload.imgData;
+        } else { uploadedImg = null; }
+        drawPreview();
+      }catch(e){ alert('Invalid code') }
+    });
+
+    function getImageDataUrl(img){
+      try{
+        const c = document.createElement('canvas'); c.width = img.width; c.height = img.height; const ct = c.getContext('2d'); ct.drawImage(img,0,0); return c.toDataURL('image/png');
+      }catch(e){return null}
+    }
+
+    el.clear.addEventListener('click', clearAll);
+
+    // initial draw
+    clearAll();
+    drawPreview();
+  </script>
+</body>
+</html>
